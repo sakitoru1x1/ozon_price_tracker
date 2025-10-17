@@ -13,8 +13,8 @@
 - Отправьте ссылку на товар Ozon
 
 **Примеры ссылок:**
-https://ozon.ru/product/123
-https://ozon.by/t/AbcDeF
+- https://ozon.ru/product/123
+- https://ozon.by/t/AbcDeF
 
 ### 2. Удалить товар:
 - Нажмите `🗑️ Удалить товар`
