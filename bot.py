@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
+import aiofiles
 from typing import Tuple
 from aiogram import Bot, Dispatcher, types, Router, F
 from aiogram.filters import Command
@@ -72,7 +73,7 @@ router = Router()
 # ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 # =============================================
 
-def log_action(user: types.User, action: str, **kwargs):
+async def log_action(user: types.User, action: str, **kwargs):
     """Логирует действия пользователей кроме владельца"""
     if user.id == OWNER_ID:
         return
@@ -84,14 +85,14 @@ def log_action(user: types.User, action: str, **kwargs):
         "full_name": user.full_name,
         "action": action
     }
-    log_entry.update(kwargs)  # Добавляем дополнительные поля
+    log_entry.update(kwargs)
 
     try:
         if not LOG_FILE.exists():
             LOG_FILE.touch(mode=0o600)
 
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+        async with aiofiles.open(LOG_FILE, "a", encoding="utf-8") as f:
+            await f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
     except Exception as e:
         logger.error(f"Ошибка записи в лог: {e}")
 
@@ -227,7 +228,7 @@ async def update_skus():
 
         # Сохраняем обновленные данные
         user_info['skus'].update(updated_skus)
-        save_user_data()
+        await save_user_data()
 
     logger.info("=== Обновление артикулов завершено ===")
 
@@ -291,10 +292,10 @@ def load_user_data() -> Dict[str, Any]:
             logger.error(f"Ошибка загрузки данных: {e}")
     return {}
 
-def save_user_data():
+async def save_user_data():
     try:
-        with open(DATA_FILE, "w", encoding='utf-8') as f:
-            json.dump(user_data, f, indent=2, ensure_ascii=False)
+        async with aiofiles.open(DATA_FILE, "w", encoding='utf-8') as f:
+            await f.write(json.dumps(user_data, indent=2, ensure_ascii=False))
     except IOError as e:
         logger.error(f"Ошибка сохранения данных: {e}")
 
@@ -511,13 +512,13 @@ async def check_prices(chat_id: str, force_notify: bool = False):
             await asyncio.sleep(1)
         except TelegramForbiddenError:
             del user_data[chat_id]
-            save_user_data()
+            await save_user_data()
             break
         except TelegramBadRequest as e:
             logger.error(f"Ошибка отправки: {e}")
 
     user_info['last_active'] = datetime.now().isoformat()
-    save_user_data()
+    await save_user_data()
 
 # =============================================
 # ОСНОВНЫЕ ОБРАБОТЧИКИ
@@ -526,7 +527,7 @@ async def check_prices(chat_id: str, force_notify: bool = False):
 @router.message(Command("start"))
 async def cmd_start(message: types.Message):
     chat_id = str(message.chat.id)
-    log_action(message.from_user, "Запуск бота")
+    await log_action(message.from_user, "Запуск бота")
 
     # Инициализация данных пользователя, если их нет
     if chat_id not in user_data:
@@ -539,7 +540,7 @@ async def cmd_start(message: types.Message):
             'last_check': None,
             'is_tracking': True
         }
-        save_user_data()
+        await save_user_data()
 
     await message.answer(
         "👋 <b>Добро пожаловать в Ozon Price Tracker!</b>\n\n"
@@ -550,7 +551,7 @@ async def cmd_start(message: types.Message):
 
 @router.message(F.text == "🔙 Назад")
 async def handle_back(message: types.Message, state: FSMContext):
-    log_action(message.from_user, "Возврат в главное меню")
+    await log_action(message.from_user, "Возврат в главное меню")
     await state.clear()
     await message.answer(
         "Главное меню:",
@@ -560,7 +561,7 @@ async def handle_back(message: types.Message, state: FSMContext):
 @router.message(Command("help"))
 @router.message(F.text == "ℹ️ Помощь")
 async def cmd_help(message: types.Message):
-    log_action(message.from_user, "Просмотр помощи")
+    await log_action(message.from_user, "Просмотр помощи")
     help_text = (
         "🛍️ <b>Ozon Price Tracker - Помощь</b>\n\n"
         "📌 <b>Основные возможности:</b>\n"
@@ -615,13 +616,13 @@ async def cmd_help(message: types.Message):
 
 @router.message(F.text == "🔍 Проверка товаров")
 async def check_menu(message: types.Message):
-    log_action(message.from_user, "Открытие меню проверки")
+    await log_action(message.from_user, "Открытие меню проверки")
     await message.answer("Выберите действие:", reply_markup=ProductMenu.get_check_menu())
 
 @router.message(Command("list"))
 @router.message(F.text == "📋 Список товаров")
 async def list_urls(message: types.Message):
-    log_action(message.from_user, "Просмотр списка товаров")
+    await log_action(message.from_user, "Просмотр списка товаров")
     chat_id = str(message.chat.id)
     if chat_id not in user_data or not user_data[chat_id].get('urls'):
         await message.answer("📭 Список пуст", reply_markup=ProductMenu.get_main_menu())
@@ -642,7 +643,7 @@ async def list_urls(message: types.Message):
 @router.message(Command("add"))
 @router.message(F.text == "➕ Добавить товар")
 async def add_url_command(message: types.Message, state: FSMContext):
-    log_action(message.from_user, "Начало добавления товара")
+    await log_action(message.from_user, "Начало добавления товара")
     chat_id = str(message.chat.id)
     if chat_id not in user_data:
         await message.answer("❌ Сначала запустите бота командой /start", reply_markup=ProductMenu.get_main_menu())
@@ -674,7 +675,7 @@ async def add_url_state(message: types.Message, state: FSMContext):
         url = message.text.strip()
         if url.startswith('ozon.ru/t/'):
             url = 'https://' + url  # Автоматически добавляем https
-        log_action(user, "Попытка добавления товара", product_url=url)
+        await log_action(user, "Попытка добавления товара", product_url=url)
 
         # Проверка формата ссылки
         await loading_msg.edit_text("⏳ <i>Проверка формата ссылки...</i>", parse_mode="HTML")
@@ -724,7 +725,7 @@ async def add_url_state(message: types.Message, state: FSMContext):
         user_info.setdefault('previous_prices', {})[url] = prices
         user_info.setdefault('skus', {})[full_sku] = url
         user_info['last_active'] = datetime.now().isoformat()
-        save_user_data()
+        await save_user_data()
 
         success_text = (
             f"✅ <b>Товар добавлен!</b>\n"
@@ -760,7 +761,7 @@ async def add_url_state(message: types.Message, state: FSMContext):
 
 @router.message(F.text == "🗑️ Удалить товар")
 async def remove_url_menu(message: types.Message, state: FSMContext):
-    log_action(message.from_user, "Открытие меню удаления")
+    await log_action(message.from_user, "Открытие меню удаления")
     chat_id = str(message.chat.id)
     user_info = user_data.get(chat_id)
 
@@ -788,10 +789,10 @@ async def remove_url_menu(message: types.Message, state: FSMContext):
 async def handle_remove_actions(message: types.Message, state: FSMContext):
     user = message.from_user
     if message.text == "🗑️ Удалить ВСЕ товары":
-        log_action(user, "Попытка удаления всех товаров")
+        await log_action(user, "Попытка удаления всех товаров")
         await remove_all_products(message, state)
     elif re.match(r"^🗑️\s*\d+\.", message.text):
-        log_action(user, "Попытка удаления товара")
+        await log_action(user, "Попытка удаления товара")
         await remove_single_product(message, state)
     else:
         await message.answer("❌ Неизвестная команда!", reply_markup=ProductMenu.get_main_menu())
@@ -832,9 +833,9 @@ async def remove_single_product(message: types.Message, state: FSMContext):
             user_info['previous_prices'].pop(removed_url, None)
             user_info['product_names'].pop(removed_url, None)
             user_info['last_active'] = datetime.now().isoformat()
-            save_user_data()
+            await save_user_data()
 
-            log_action(
+            await log_action(
                 user=user,
                 action="Товар удален",
                 product_name=product_name,
@@ -870,9 +871,9 @@ async def remove_all_products(message: types.Message, state: FSMContext):
     user_info['product_names'].clear()
     user_info['skus'].clear()  # <--- добавить это!
     user_info['last_active'] = datetime.now().isoformat()
-    save_user_data()
+    await save_user_data()
 
-    log_action(user, "Все товары удалены")
+    await log_action(user, "Все товары удалены")
     await message.answer("✅ Все товары удалены!", reply_markup=ProductMenu.get_main_menu())
     await state.clear()
 
@@ -883,7 +884,7 @@ async def remove_all_products(message: types.Message, state: FSMContext):
 @router.message(Command("setinterval"))
 @router.message(F.text == "⏱️ Интервал проверки")
 async def set_interval_menu(message: types.Message):
-    log_action(message.from_user, "Изменение интервала проверки")
+    await log_action(message.from_user, "Изменение интервала проверки")
     chat_id = str(message.chat.id)
     if chat_id not in user_data:
         await message.answer("❌ Сначала запустите бота /start", reply_markup=ProductMenu.get_main_menu())
@@ -901,9 +902,9 @@ async def set_interval_value(message: types.Message):
     interval = next(k for k, v in INTERVAL_NAMES.items() if v == message.text)
     user_data[chat_id]['interval'] = interval
     user_data[chat_id]['last_active'] = datetime.now().isoformat()
-    save_user_data()
+    await save_user_data()
 
-    log_action(user, f"Установлен интервал: {format_interval(interval)}")
+    await log_action(user, f"Установлен интервал: {format_interval(interval)}")
     response = ("✅ Режим проверки: По изменению цены\n• Проверка каждый час\n• Уведомления только при изменениях"
                 if interval == 0 else
                 f"✅ Интервал: каждые {format_interval(interval)}")
@@ -916,7 +917,7 @@ async def set_interval_value(message: types.Message):
 @router.message(Command("check"))
 @router.message(F.text == "🔄 Проверить сейчас")
 async def manual_check(message: types.Message):
-    log_action(message.from_user, "Ручная проверка цен")
+    await log_action(message.from_user, "Ручная проверка цен")
     chat_id = str(message.chat.id)
     if chat_id not in user_data or not user_data[chat_id].get('urls'):
         await message.answer("❌ Нет товаров для проверки!", reply_markup=ProductMenu.get_main_menu())
@@ -924,11 +925,11 @@ async def manual_check(message: types.Message):
 
     msg = await message.answer("⏳ Запрашиваю актуальные цены... Это может занять некоторое время.", parse_mode="HTML")
     user_data[chat_id]['last_active'] = datetime.now().isoformat()
-    save_user_data()
+    await save_user_data()
 
     await check_prices(chat_id, force_notify=True)
     user_data[chat_id]['last_check'] = datetime.now().isoformat()
-    save_user_data()
+    await save_user_data()
 
     try: await bot.delete_message(chat_id, msg.message_id)
     except: pass
@@ -936,7 +937,7 @@ async def manual_check(message: types.Message):
 @router.message(Command("stats"))
 @router.message(F.text == "📊 Статистика")
 async def show_stats(message: types.Message):
-    log_action(message.from_user, "Просмотр статистики")
+    await log_action(message.from_user, "Просмотр статистики")
     chat_id = str(message.chat.id)
     if chat_id not in user_data:
         await message.answer("❌ Вы еще не начали отслеживать товары!", reply_markup=ProductMenu.get_main_menu())
@@ -963,16 +964,18 @@ async def send_logs(message: types.Message):
         return
 
     try:
-        with open(LOG_FILE, "rb") as f:
-            await message.answer_document(
-                types.BufferedInputFile(
-                    f.read(),
-                    filename="user_actions.log"
-                ),
-                caption="📁 Логи действий пользователей"
-            )
+        async with aiofiles.open(LOG_FILE, "rb") as f:
+            data = await f.read()
+        await message.answer_document(
+            types.BufferedInputFile(
+                data,
+                filename="user_actions.log"
+            ),
+            caption="📁 Логи действий пользователей"
+        )
     except Exception as e:
-        await message.answer(f"❌ Ошибка получения логов: {str(e)}")
+        logger.error(f"Ошибка получения логов: {e}")
+        await message.answer("❌ Ошибка получения логов")
 
 @router.message(F.text.regexp(r'^https?://(www\.)?ozon\.(ru|by)/(product/|t/)'))
 async def handle_direct_link(message: types.Message):
@@ -1007,7 +1010,7 @@ async def handle_direct_link(message: types.Message):
         loading_msg = await message.answer("⏳ <i>Проверка ссылки...</i>", parse_mode="HTML")
         temp_messages.append(loading_msg.message_id)
 
-        log_action(user, "Попытка добавления товара (прямая ссылка)", product_url=url)
+        await log_action(user, "Попытка добавления товара (прямая ссылка)", product_url=url)
 
         # Проверка формата ссылки уже есть в роутере
 
@@ -1045,7 +1048,7 @@ async def handle_direct_link(message: types.Message):
         user_info.setdefault('previous_prices', {})[url] = prices
         user_info.setdefault('skus', {})[full_sku] = url
         user_info['last_active'] = datetime.now().isoformat()
-        save_user_data()
+        await save_user_data()
 
         success_text = (
             f"✅ <b>Товар добавлен!</b>\n"
@@ -1136,7 +1139,7 @@ async def handle_any_message(message: types.Message):
             user_info.setdefault('previous_prices', {})[url] = prices
             user_info.setdefault('skus', {})[full_sku] = url
             user_info['last_active'] = datetime.now().isoformat()
-            save_user_data()
+            await save_user_data()
 
             success_text = (
                 f"✅ <b>Товар добавлен!</b>\n"
@@ -1150,7 +1153,8 @@ async def handle_any_message(message: types.Message):
                                 reply_markup=ProductMenu.get_main_menu())
             await delete_messages(chat_id, temp_messages)
         except Exception as e:
-            await message.answer(f"⚠️ Произошла ошибка: {e}",
+            logger.error(f"Ошибка при обработке ссылки: {e}")
+            await message.answer("⚠️ Произошла внутренняя ошибка",
                                  reply_markup=ProductMenu.get_main_menu())
     else:
         # Если ссылки Ozоn нет — просто удаляем сообщение без лишнего шума
@@ -1180,7 +1184,7 @@ async def dynamic_interval_check():
             logger.info(f"[dynamic] Проверка {chat_id}, last_check='{last_check_str}'")
             await check_prices(chat_id)
             user_info['last_check'] = now.isoformat()
-            save_user_data()
+            await save_user_data()
 
 
 async def scheduled_price_check():
@@ -1210,9 +1214,8 @@ async def scheduled_price_check():
         if not last_check or now >= next_check:
             logger.info(f"[scheduled] Проверка {chat_id}, last_check='{last_check_str}', interval={interval}")
             await check_prices(chat_id)
-            # ставим следующий чекпоинт (а не now! — чтобы не было дрифта)
             user_info['last_check'] = next_check.isoformat()
-            save_user_data()
+            await save_user_data()
 
 
 
@@ -1228,7 +1231,7 @@ async def cleanup_inactive_users():
 
     if inactive_users:
         logger.info(f"Удалено {len(inactive_users)} неактивных пользователей")
-        save_user_data()
+        await save_user_data()
 
 async def main():
     scheduler = AsyncIOScheduler()
@@ -1253,7 +1256,7 @@ async def main():
         await dp.start_polling(bot)
     finally:
         scheduler.shutdown()
-        save_user_data()
+        await save_user_data()
 
 if __name__ == "__main__":
     try:
